@@ -132,11 +132,11 @@ public class ModEvents {
         // Base chance is defined in the config (default 1.0f)
         float totalChance = CobblemonCardsConfig.cardDropChance + dropBonus;
         
-        CobblemonCards.LOGGER.info("Calculated drop chance for player {}: {} (Base: {}, Bonus: {})", 
+        CobblemonCards.LOGGER.debug("Calculated drop chance for player {}: {} (Base: {}, Bonus: {})", 
                 player.getName().getString(), totalChance, CobblemonCardsConfig.cardDropChance, dropBonus);
         
         if (RANDOM.nextFloat() * 100f <= totalChance) {
-            CobblemonCards.LOGGER.info("Drop successful! Generating card for {}", pokemon.getSpecies().getName());
+            CobblemonCards.LOGGER.debug("Drop successful! Generating card for {}", pokemon.getSpecies().getName());
             
             String pokemonId = pokemon.getSpecies().getName().toLowerCase();
             boolean isShiny = pokemon.getShiny();
@@ -187,7 +187,7 @@ public class ModEvents {
             player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(), 
                     SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.5f, 2.0f);
         } else {
-            CobblemonCards.LOGGER.info("Drop failed.");
+            CobblemonCards.LOGGER.debug("Drop failed.");
         }
     }
 

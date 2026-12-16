@@ -21,9 +21,13 @@ import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -90,7 +94,7 @@ public class BinderSpawnModifier implements SpawningInfluence {
             return weight;
         }
 
-        Species species = resolveSpecies(pokemonDetail);
+        Species species = cachedSpecies(pokemonDetail);
         if (species == null) {
             return weight;
         }
@@ -217,6 +221,25 @@ public class BinderSpawnModifier implements SpawningInfluence {
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /**
+     * Species per spawn candidate, shared by every player. {@link #affectWeight} runs for every
+     * candidate of every spawn attempt, so parsing the species name each time (a lowercase copy and
+     * a resource id per call) adds up with many players. Spawn details are long-lived objects, so
+     * the result is cached by identity; entries expire after a minute so a datapack reload that
+     * replaces species is picked up, and dropped details are released (weak keys).
+     */
+    private static final Cache<PokemonSpawnDetail, Optional<Species>> SPECIES_BY_DETAIL =
+            CacheBuilder.newBuilder().weakKeys().expireAfterWrite(1, TimeUnit.MINUTES).build();
+
+    private static Species cachedSpecies(PokemonSpawnDetail detail) {
+        Optional<Species> cached = SPECIES_BY_DETAIL.getIfPresent(detail);
+        if (cached == null) {
+            cached = Optional.ofNullable(resolveSpecies(detail));
+            SPECIES_BY_DETAIL.put(detail, cached);
+        }
+        return cached.orElse(null);
+    }
 
     private static Species resolveSpecies(PokemonSpawnDetail detail) {
         PokemonProperties properties = detail.getPokemon();

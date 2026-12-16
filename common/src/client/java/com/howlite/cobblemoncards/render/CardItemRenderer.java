@@ -15,7 +15,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
-import com.cobblemon.mod.common.pokemon.Species;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.yggdrasil.ProfileResult;
 import net.minecraft.Util;
@@ -184,9 +183,8 @@ public class CardItemRenderer {
             renderQuad(matrices.last().pose(), vertexConsumers.getBuffer(RenderType.entityTranslucent(skinTex)), light, overlay, headSize, headSize, 0.625f, 0.125f, 0.75f, 0.25f, 255, 255, 255, 255);
             matrices.popPose();
         } else {
-            // All pokemon sprites come from the entity_icon folder (40x30 padded to 48x32 for mipmap).
-            // imageWidth/imageHeight control QUAD sizing only — the actual texture is always 48x32.
-            // UV_68x56 would be wrong here (68/80*32=40.8 wide, 56/64*32=28 tall instead of 30 → squish).
+            // Portraits (live-rendered by PokemonPortraitCache, or a resource-pack override) keep the
+            // 40x30-in-48x32 proportions, so the same UV crop applies to all of them.
             if (isSilhouette) {
                 renderQuad(matrices.last().pose(), vertexConsumers.getBuffer(RenderType.entityCutout(pokemonTex)), light, overlay, pokeWidth, pokeHeight, 0, 0, UV_40x30_U, UV_40x30_V, 30, 30, 30, 255);
             } else {
@@ -2820,6 +2818,11 @@ public class CardItemRenderer {
         consumer.addVertex(matrix, -hw,  hh, 0).setColor(r, g, b, a).setUv(u0, v0).setOverlay(overlay).setLight(light).setNormal(0, 0, 1);
     }
 
+    /**
+     * Picks the image for a card's Pokémon. A PNG supplied by a resource pack under
+     * {@code cards/pokemon/regular|shiny/} (see docs/CUSTOM_FAKEMON_SPRITES.md) or an easter-egg
+     * texture wins; otherwise the portrait is rendered live from Cobblemon's loaded model.
+     */
     private static ResourceLocation resolvePokemonTexture(String resolvedPokemonId, boolean isShiny) {
         net.minecraft.server.packs.resources.ResourceManager rm = Minecraft.getInstance().getResourceManager();
         if (rm != cachedResourceManager) {
@@ -2827,10 +2830,17 @@ public class CardItemRenderer {
             cachedResourceManager = rm;
         }
         String cacheKey = resolvedPokemonId.toLowerCase() + (isShiny ? "|1" : "|0");
-        return POKEMON_TEXTURE_CACHE.computeIfAbsent(cacheKey, k -> lookupPokemonTexture(rm, resolvedPokemonId, isShiny));
+        ResourceLocation override = POKEMON_TEXTURE_CACHE.computeIfAbsent(cacheKey, k -> lookupOverrideTexture(rm, resolvedPokemonId, isShiny));
+        if (override != NO_OVERRIDE) {
+            return override;
+        }
+        return PokemonPortraitCache.get(resolvedPokemonId, isShiny);
     }
 
-    private static ResourceLocation lookupPokemonTexture(net.minecraft.server.packs.resources.ResourceManager rm, String resolvedPokemonId, boolean isShiny) {
+    /** Cache marker meaning "no override texture: use the live portrait". */
+    private static final ResourceLocation NO_OVERRIDE = ResourceLocation.fromNamespaceAndPath("cobblemon-cards", "dynamic/no_override");
+
+    private static ResourceLocation lookupOverrideTexture(net.minecraft.server.packs.resources.ResourceManager rm, String resolvedPokemonId, boolean isShiny) {
         if (resolvedPokemonId.equalsIgnoreCase("missingno")) {
             return ResourceLocation.fromNamespaceAndPath("cobblemon-cards", "textures/item/cards/pokemon/easter_egg/missingno.png");
         } else if (resolvedPokemonId.equalsIgnoreCase("you_and_mew")) {
@@ -2850,7 +2860,6 @@ public class CardItemRenderer {
         String folder = isShiny ? "shiny" : "regular";
         String sanitizedName = sanitizeStandardPath(resolvedPokemonId);
         ResourceLocation primaryTex = ResourceLocation.fromNamespaceAndPath("cobblemon-cards", "textures/item/cards/pokemon/" + folder + "/" + sanitizedName + ".png");
-
         if (rm != null && rm.getResource(primaryTex).isPresent()) {
             return primaryTex;
         }
@@ -2861,79 +2870,7 @@ public class CardItemRenderer {
             return dashedTex;
         }
 
-        if (rm != null) {
-            String baseSpecies = getBaseSpeciesName(resolvedPokemonId);
-            Species species = com.howlite.cobblemoncards.util.CardUtil.getSpecies(baseSpecies);
-            if (species != null) {
-                String cleanName = sanitizeEntityIconPath(species.getName());
-                String dexString = String.format("%04d", species.getNationalPokedexNumber());
-                String entityFolderName = dexString + "_" + cleanName;
-
-                // A. Essayer d'abord la texture exacte de la variante (ex: vulpix_alolan.png, unown_a.png)
-                String vName = resolvedPokemonId.toLowerCase();
-                String[] variantFiles = {
-                    vName + (isShiny ? "_shiny" : ""),
-                    vName.replace("-", "_") + (isShiny ? "_shiny" : ""),
-                    vName.replace("_", "-") + (isShiny ? "_shiny" : "")
-                };
-                for (String vf : variantFiles) {
-                    String cleanVf = sanitizeStandardPath(vf) + ".png";
-                    ResourceLocation vTex = ResourceLocation.fromNamespaceAndPath(
-                        "cobblemon-cards",
-                        "textures/item/cards/pokemon/entity_icon/" + entityFolderName + "/" + cleanVf
-                    );
-                    if (rm.getResource(vTex).isPresent()) {
-                        return vTex;
-                    }
-                }
-
-                // B. Essayer le fichier standard avec le nom remappé
-                String remappedName = getRemappedEntityName(cleanName);
-                String standardFileName = remappedName + (isShiny ? "_shiny.png" : ".png");
-                ResourceLocation standardTex = ResourceLocation.fromNamespaceAndPath(
-                    "cobblemon-cards",
-                    "textures/item/cards/pokemon/entity_icon/" + entityFolderName + "/" + standardFileName
-                );
-                if (rm.getResource(standardTex).isPresent()) {
-                    return standardTex;
-                }
-
-                // C. Essayer avec les suffixes courants (genres, formes, segments, ou numéros de sprite)
-                String[] suffixes = {
-                    "_1", "_male", "_a", "_m", "_female", "_f", "_left", "_right", "_chest", "_roaming", "_zero", "_hero",
-                    "_solo", "_school", "_amped", "_lowkey", "_curly", "_droopy", "_stretchy",
-                    "_two_segment", "_three_segment", "_green", "_blue", "_yellow", "_gray",
-                    "_spring", "_summer", "_autumn", "_winter", "_west", "_east",
-                    "_redstripe", "_bluestripe", "_whitestripe", "_shadow",
-                    "_incarnate", "_therian", "_vanilla"
-                };
-                for (String suffix : suffixes) {
-                    if (isShiny) {
-                        ResourceLocation t1 = ResourceLocation.fromNamespaceAndPath(
-                            "cobblemon-cards",
-                            "textures/item/cards/pokemon/entity_icon/" + entityFolderName + "/" + remappedName + suffix + "_shiny.png"
-                        );
-                        if (rm.getResource(t1).isPresent()) return t1;
-
-                        ResourceLocation t2 = ResourceLocation.fromNamespaceAndPath(
-                            "cobblemon-cards",
-                            "textures/item/cards/pokemon/entity_icon/" + entityFolderName + "/" + remappedName + "_shiny" + suffix + ".png"
-                        );
-                        if (rm.getResource(t2).isPresent()) return t2;
-                    } else {
-                        ResourceLocation t = ResourceLocation.fromNamespaceAndPath(
-                            "cobblemon-cards",
-                            "textures/item/cards/pokemon/entity_icon/" + entityFolderName + "/" + remappedName + suffix + ".png"
-                        );
-                        if (rm.getResource(t).isPresent()) return t;
-                    }
-                }
-            }
-        }
-
-        // Fallback sur substitute.png ou substitute_shiny.png (40x30)
-        String fallbackName = isShiny ? "substitute_shiny.png" : "substitute.png";
-        return ResourceLocation.fromNamespaceAndPath("cobblemon-cards", "textures/item/cards/pokemon/entity_icon/" + fallbackName);
+        return NO_OVERRIDE;
     }
 
     private static ResourceLocation resolvePlayerSkin(UUID uuid, String name) {
@@ -2980,68 +2917,12 @@ public class CardItemRenderer {
         return mc.getSkinManager().getInsecureSkin(new GameProfile(uuid, name)).texture();
     }
 
-    private static String getBaseSpeciesName(String name) {
-        String lower = name.toLowerCase();
-        if (lower.startsWith("unown_") || lower.startsWith("unown-")) return "unown";
-        if (lower.startsWith("eternamax_")) return "eternatus";
-        if (lower.endsWith("_rapidstrike_gmax")) return "urshifu";
-        if (lower.endsWith("_alolan")) return lower.substring(0, lower.length() - "_alolan".length());
-        if (lower.endsWith("_galarian")) return lower.substring(0, lower.length() - "_galarian".length());
-        if (lower.endsWith("_hisuian")) return lower.substring(0, lower.length() - "_hisuian".length());
-        if (lower.endsWith("_paldean_combat")) return "tauros";
-        if (lower.endsWith("_paldean_blaze")) return "tauros";
-        if (lower.endsWith("_paldean_aqua")) return "tauros";
-        if (lower.endsWith("_paldean")) return lower.substring(0, lower.length() - "_paldean".length());
-        if (lower.endsWith("_mega_x")) return lower.substring(0, lower.length() - "_mega_x".length());
-        if (lower.endsWith("_mega_y")) return lower.substring(0, lower.length() - "_mega_y".length());
-        if (lower.endsWith("_mega")) return lower.substring(0, lower.length() - "_mega".length());
-        if (lower.endsWith("_gmax")) return lower.substring(0, lower.length() - "_gmax".length());
-        if (lower.endsWith("_gigantamax")) return lower.substring(0, lower.length() - "_gigantamax".length());
-        
-        if (lower.endsWith("-alolan")) return lower.substring(0, lower.length() - "-alolan".length());
-        if (lower.endsWith("-galarian")) return lower.substring(0, lower.length() - "-galarian".length());
-        if (lower.endsWith("-hisuian")) return lower.substring(0, lower.length() - "-hisuian".length());
-        if (lower.endsWith("-paldean-combat")) return "tauros";
-        if (lower.endsWith("-paldean-blaze")) return "tauros";
-        if (lower.endsWith("-paldean-aqua")) return "tauros";
-        if (lower.endsWith("-paldean")) return lower.substring(0, lower.length() - "-paldean".length());
-        if (lower.endsWith("-mega-x")) return lower.substring(0, lower.length() - "-mega-x".length());
-        if (lower.endsWith("-mega-y")) return lower.substring(0, lower.length() - "-mega-y".length());
-        if (lower.endsWith("-mega")) return lower.substring(0, lower.length() - "-mega".length());
-        if (lower.endsWith("-gmax")) return lower.substring(0, lower.length() - "-gmax".length());
-        if (lower.endsWith("-gigantamax")) return lower.substring(0, lower.length() - "-gigantamax".length());
-        return lower;
-    }
-
     private static String sanitizeStandardPath(String id) {
         if (id == null) return "missing";
         return id.toLowerCase()
                  .replace(".", "")
                  .replace(" ", "-")
                  .replaceAll("[^a-z0-9/._-]", "");
-    }
-
-    private static String sanitizeEntityIconPath(String id) {
-        if (id == null) return "missing";
-        return id.toLowerCase()
-                 .replace(".", "")
-                 .replace(" ", "")
-                 .replace("-", "")
-                 .replaceAll("[^a-z0-9/._-]", "");
-    }
-
-    private static String getRemappedEntityName(String cleanName) {
-        return switch (cleanName) {
-            case "mrmime" -> "mr_mime";
-            case "mimejr" -> "mime_jr";
-            case "mrrime" -> "mr_rime";
-            case "hooh" -> "ho_oh";
-            case "porygonz" -> "porygon-z";
-            case "jangmoo" -> "jangmo-o";
-            case "hakamoo" -> "hakamo-o";
-            case "kommoo" -> "kommo-o";
-            default -> cleanName;
-        };
     }
 
     private static void renderProceduralBackgroundShader(PoseStack matrices, MultiBufferSource vertexConsumers, String bgType, int light, int overlay, float w, float h) {

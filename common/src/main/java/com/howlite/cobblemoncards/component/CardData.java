@@ -48,24 +48,24 @@ public record CardData(
                 ByteBufCodecs.STRING_UTF8.encode(buf, data.pokemonId());
                 ByteBufCodecs.BOOL.encode(buf, data.isShiny());
                 ByteBufCodecs.STRING_UTF8.encode(buf, data.rarity());
-                ByteBufCodecs.fromCodec(CardStat.CODEC).encode(buf, data.stat());
+                CardStat.STREAM_CODEC.encode(buf, data.stat());
                 ByteBufCodecs.FLOAT.encode(buf, data.statValue());
                 ByteBufCodecs.VAR_INT.encode(buf, data.grade());
                 ByteBufCodecs.optional(ByteBufCodecs.STRING_UTF8).encode(buf, data.background());
                 ByteBufCodecs.optional(ByteBufCodecs.STRING_UTF8).encode(buf, data.effect());
-                ByteBufCodecs.optional(ByteBufCodecs.fromCodec(CardStat.CODEC)).encode(buf, data.trainerStat());
+                ByteBufCodecs.optional(CardStat.STREAM_CODEC).encode(buf, data.trainerStat());
                 ByteBufCodecs.optional(ByteBufCodecs.FLOAT).encode(buf, data.trainerStatValue());
             },
             buf -> new CardData(
                     ByteBufCodecs.STRING_UTF8.decode(buf),
                     ByteBufCodecs.BOOL.decode(buf),
                     ByteBufCodecs.STRING_UTF8.decode(buf),
-                    ByteBufCodecs.fromCodec(CardStat.CODEC).decode(buf),
+                    CardStat.STREAM_CODEC.decode(buf),
                     ByteBufCodecs.FLOAT.decode(buf),
                     ByteBufCodecs.VAR_INT.decode(buf),
                     ByteBufCodecs.optional(ByteBufCodecs.STRING_UTF8).decode(buf),
                     ByteBufCodecs.optional(ByteBufCodecs.STRING_UTF8).decode(buf),
-                    ByteBufCodecs.optional(ByteBufCodecs.fromCodec(CardStat.CODEC)).decode(buf),
+                    ByteBufCodecs.optional(CardStat.STREAM_CODEC).decode(buf),
                     ByteBufCodecs.optional(ByteBufCodecs.FLOAT).decode(buf)
             )
     );

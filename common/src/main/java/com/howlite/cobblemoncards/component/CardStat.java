@@ -4,6 +4,10 @@ import com.cobblemon.mod.common.api.pokemon.egg.EggGroup;
 import com.cobblemon.mod.common.api.pokemon.stats.Stat;
 import com.cobblemon.mod.common.api.pokemon.stats.Stats;
 import com.mojang.serialization.Codec;
+import io.netty.buffer.ByteBuf;
+import io.netty.handler.codec.DecoderException;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.StringRepresentable;
@@ -72,6 +76,23 @@ public enum CardStat implements StringRepresentable {
     SPEED_YIELD("speed_yield");
 
     public static final Codec<CardStat> CODEC = StringRepresentable.fromEnum(CardStat::values);
+
+    /**
+     * Network encoding: the stat's position in this enum as a varint (one byte for up to 128
+     * stats), instead of its name. Client and server always run the same mod version, so the order
+     * matches; saves keep using {@link #CODEC}, which stores names, so reordering here never
+     * affects saved cards.
+     */
+    public static final StreamCodec<ByteBuf, CardStat> STREAM_CODEC = ByteBufCodecs.VAR_INT.map(
+            id -> {
+                CardStat[] values = values();
+                if (id < 0 || id >= values.length) {
+                    throw new DecoderException("Unknown card stat id " + id
+                            + " (client and server may be running different Cobblemon Cards versions)");
+                }
+                return values[id];
+            },
+            CardStat::ordinal);
 
     private final String name;
 

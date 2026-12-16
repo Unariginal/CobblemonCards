@@ -6,6 +6,12 @@ Changes by version. The V2 entry describes the prepared beta; it is not a stable
 
 **Target:** Minecraft 1.21.1, Java 21, Cobblemon 1.8.2; Fabric and NeoForge.
 
+### Changed
+- Card portraits are now rendered live from the Pokémon models Cobblemon has loaded instead of bundled sprite images. Cards follow resource packs, including a server's resource pack: reskinned models and addon species appear on cards automatically, and portraits re-render after a resource reload. The mod no longer ships Pokémon sprites; hand-drawn sprites in `cards/pokemon/regular|shiny/` still override the render.
+- The card drop chance bonus now comes only from binders in the binder slot, like every other stat (it used to also count binders held in either hand), and respects `masterAlbumGivesStats`.
+- Binder stat totals are cached per binder contents, so large binders and Master Albums are only summed again when their cards change. Per-drop log messages are now debug-level.
+- Card stats are sent over the network as one-byte ids instead of names, about a quarter less raw data for large binders (saved worlds are unchanged). Clients and servers must run the same Cobblemon Cards version.
+
 ### Added
 - Updated Fabric and NeoForge builds and minimum Cobblemon dependency to **Cobblemon 1.8.2**.
 - Added configurable structure container booster loot compatibility (`additionalBoosterLootTables`, `excludedBoosterLootTables`, `debugBoosterLootTables`), including automatic support for vanilla Trial Chamber dispensers and custom modpack loot tables (e.g. Cobbleverse).

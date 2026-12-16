@@ -8,7 +8,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
@@ -16,6 +15,9 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import com.howlite.cobblemoncards.item.custom.BinderItem;
 import com.howlite.cobblemoncards.item.custom.BinderTier;
 import com.howlite.cobblemoncards.item.custom.MasterAlbumItem;
+
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -68,21 +70,60 @@ public class CardStatUtil {
 
     /** Accumulating variant of {@link #collectStats(ItemStack, Predicate)}, for summing several binders. */
     public static void collectStats(ItemStack binderStack, Predicate<CardStat> filter, Map<CardStat, Float> out) {
+        for (Map.Entry<CardStat, Float> entry : rawTotals(binderStack).entrySet()) {
+            if (filter == null || filter.test(entry.getKey())) {
+                out.merge(entry.getKey(), entry.getValue(), Float::sum);
+            }
+        }
+    }
+
+    /**
+     * Unfiltered raw totals per binder contents, keyed by the contents component object itself.
+     *
+     * <p>Every write to a binder stores a new, unmodifiable list of copied cards
+     * ({@code BinderMenu}, {@code CardCabinetBlock}, {@code ShapedRecipeMixin}), so an unchanged
+     * binder keeps the same list object and a changed one gets a new one. Caching by that object
+     * (weak keys compare by identity) means a 12,000-card Master Album is summed once per change
+     * instead of on every spawn, XP gain, catch or tooltip frame, and can never be stale.</p>
+     */
+    private static final Cache<Object, Map<CardStat, Float>> TOTALS_BY_CONTENTS =
+            CacheBuilder.newBuilder().weakKeys().maximumSize(1024).build();
+
+    private static Map<CardStat, Float> rawTotals(ItemStack binderStack) {
+        if (binderStack == null || binderStack.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Object contents = binderStack.get(ModDataComponents.BINDER_CONTENTS);
+        if (contents == null) {
+            contents = binderStack.get(DataComponents.CONTAINER);
+        }
+        if (contents == null) {
+            return Collections.emptyMap();
+        }
+        Map<CardStat, Float> cached = TOTALS_BY_CONTENTS.getIfPresent(contents);
+        if (cached == null) {
+            Map<CardStat, Float> totals = new EnumMap<>(CardStat.class);
+            sumCards(binderStack, totals);
+            cached = Collections.unmodifiableMap(totals);
+            TOTALS_BY_CONTENTS.put(contents, cached);
+        }
+        return cached;
+    }
+
+    private static void sumCards(ItemStack binderStack, Map<CardStat, Float> out) {
         for (ItemStack contentStack : getBinderContents(binderStack)) {
             CardData cardData = contentStack.get(ModDataComponents.CARD_DATA);
             if (cardData == null || CardUtil.isCosmeticCard(cardData.pokemonId())) {
                 continue;
             }
-            if (cardData.stat() != null && (filter == null || filter.test(cardData.stat()))) {
+            if (cardData.stat() != null) {
                 out.merge(cardData.stat(), cardData.statValue(), Float::sum);
             }
             if (cardData.trainerStat() != null && cardData.trainerStat().isPresent()
                     && cardData.trainerStatValue() != null && cardData.trainerStatValue().isPresent()) {
                 CardStat tStat = cardData.trainerStat().get();
                 float tVal = cardData.trainerStatValue().get();
-                if (filter == null || filter.test(tStat)) {
-                    out.merge(tStat, tVal, Float::sum);
-                }
+                out.merge(tStat, tVal, Float::sum);
             }
         }
     }
@@ -357,40 +398,12 @@ public class CardStatUtil {
         return new RolledStat(lucky, value * CobblemonCardsConfig.trainerStatLuckyValueMultiplier);
     }
 
+    /**
+     * Card drop chance bonus from the player's equipped binder(s), read the same way as every other
+     * stat: binder slot only, Master Album gated by {@code masterAlbumGivesStats}, config multiplier
+     * applied once.
+     */
     public static float getPlayerDropBonus(ServerPlayer player) {
-        float totalBonus = 0f;
-        
-        List<EquippedAccessory> accessories = PlatformHelper.INSTANCE.getEquippedAccessories(player);
-        com.howlite.cobblemoncards.CobblemonCards.LOGGER.info("[CobblemonCards] Checking player drop bonus for " + player.getName().getString() + ". Accessories found: " + accessories.size());
-        
-        // Check Platform Accessories (Binders equipped in accessory slots)
-        for (EquippedAccessory equipped : accessories) {
-            float bonus = getBonusFromStack(equipped.stack());
-            com.howlite.cobblemoncards.CobblemonCards.LOGGER.info("[CobblemonCards] Equipped accessory in slot '" + equipped.slotName() + "' stack: " + equipped.stack() + ", bonus: " + bonus);
-            totalBonus += bonus;
-        }
-        
-        // Also check main hand and offhand just in case
-        float mainHandBonus = getBonusFromStack(player.getItemInHand(InteractionHand.MAIN_HAND));
-        if (mainHandBonus > 0f) {
-            com.howlite.cobblemoncards.CobblemonCards.LOGGER.info("[CobblemonCards] Main hand has binder drop bonus: " + mainHandBonus);
-            totalBonus += mainHandBonus;
-        }
-        
-        float offHandBonus = getBonusFromStack(player.getItemInHand(InteractionHand.OFF_HAND));
-        if (offHandBonus > 0f) {
-            com.howlite.cobblemoncards.CobblemonCards.LOGGER.info("[CobblemonCards] Off hand has binder drop bonus: " + offHandBonus);
-            totalBonus += offHandBonus;
-        }
-        
-        // Apply the stat multiplier from config (exactly once, via the shared helper)
-        float finalBonus = getEffectiveValue(CardStat.CARD_DROP_CHANCE, totalBonus);
-        com.howlite.cobblemoncards.CobblemonCards.LOGGER.info("[CobblemonCards] Final calculated drop bonus: " + finalBonus);
-        return finalBonus;
-    }
-    
-    private static float getBonusFromStack(ItemStack stack) {
-        return collectStats(stack, s -> s == CardStat.CARD_DROP_CHANCE)
-                .getOrDefault(CardStat.CARD_DROP_CHANCE, 0f);
+        return getEquippedBonus(player, CardStat.CARD_DROP_CHANCE);
     }
 }

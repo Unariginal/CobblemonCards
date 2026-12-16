@@ -3,7 +3,9 @@
 Cobblemon Cards can generate cards for species registered by other Cobblemon addons. The integration has two separate parts:
 
 - a **datapack** on the server authorizes selected species for card drops and booster packs;
-- a **resource pack** on every client supplies the normal and shiny card sprites.
+- an optional **resource pack** on every client supplies hand-drawn normal and shiny card sprites.
+
+Card portraits are rendered live from the Pokémon models Cobblemon has loaded, so an addon species with a Cobblemon model already gets a portrait on its cards without any sprite. Add sprites only if you want a hand-drawn image instead of the model render: a PNG in the resource pack replaces the rendered portrait for that species.
 
 A datapack cannot provide client textures by itself. For multiplayer, distribute the resource pack to every player or configure it as the server resource pack.
 

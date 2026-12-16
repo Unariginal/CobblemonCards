@@ -6,6 +6,7 @@
 		"ShapedRecipeMixin"
 	],
 	"client": [
+		"GameRendererMixin",
 		"HumanoidModelMixin"
 	],
 	"injectors": {
